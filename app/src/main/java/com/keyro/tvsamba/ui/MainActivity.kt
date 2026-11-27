@@ -6,6 +6,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import com.keyro.tvsamba.data.SessionStore
 import com.keyro.tvsamba.databinding.ActivityMainBinding
+import com.keyro.tvsamba.smb.SmbConnection
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
@@ -23,6 +24,16 @@ class MainActivity : AppCompatActivity() {
                 else -> showBrowser()
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        SmbConnection.getInstance().acquireKeepAlive()
+    }
+
+    override fun onStop() {
+        SmbConnection.getInstance().releaseKeepAlive()
+        super.onStop()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

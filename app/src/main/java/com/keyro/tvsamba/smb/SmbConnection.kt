@@ -1,11 +1,15 @@
 package com.keyro.tvsamba.smb
 
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.msfscc.FileAttributes
+import com.hierynomus.msfscc.fileinformation.FileIdBothDirectoryInformation
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
 import com.hierynomus.mssmb2.SMB2ShareAccess
-import com.hierynomus.msfscc.fileinformation.FileIdBothDirectoryInformation
+import com.hierynomus.mssmb2.messages.SMB2Echo
 import com.hierynomus.protocol.commons.EnumWithValue
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
@@ -19,7 +23,10 @@ import com.rapid7.client.dcerpc.mssrvs.ServerService
 import com.rapid7.client.dcerpc.transport.SMBTransportFactories
 import java.io.IOException
 import java.util.EnumSet
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SmbEntry(
     val name: String,
@@ -39,6 +46,57 @@ class SmbConnection {
     @Volatile
     var currentConfig: ConnectionConfig? = null
         private set
+
+    private val keepAliveExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "SmbKeepAlive").apply { isDaemon = true }
+    }
+    private val keepAliveRefs = AtomicInteger(0)
+    @Volatile
+    private var keepAliveFuture: ScheduledFuture<*>? = null
+
+    fun acquireKeepAlive() {
+        if (keepAliveRefs.incrementAndGet() == 1) {
+            startKeepAlive()
+        }
+    }
+
+    fun releaseKeepAlive() {
+        val remaining = keepAliveRefs.decrementAndGet()
+        if (remaining <= 0) {
+            keepAliveRefs.set(0)
+            stopKeepAlive()
+        }
+    }
+
+    @Synchronized
+    private fun startKeepAlive() {
+        if (keepAliveFuture != null) return
+        keepAliveFuture = keepAliveExecutor.scheduleWithFixedDelay(
+            { pingKeepAlive() },
+            KEEP_ALIVE_INTERVAL_SECONDS,
+            KEEP_ALIVE_INTERVAL_SECONDS,
+            TimeUnit.SECONDS
+        )
+        Log.d(TAG, "SMB keep-alive started")
+    }
+
+    @Synchronized
+    private fun stopKeepAlive() {
+        keepAliveFuture?.cancel(false)
+        keepAliveFuture = null
+        Log.d(TAG, "SMB keep-alive stopped")
+    }
+
+    private fun pingKeepAlive() {
+        val activeConnection = synchronized(this) { connection }
+        if (activeConnection == null || !activeConnection.isConnected) return
+        try {
+            activeConnection.send<SMB2Echo>(SMB2Echo(activeConnection.negotiatedProtocol.dialect))
+            Log.d(TAG, "SMB keep-alive echo sent")
+        } catch (e: Exception) {
+            Log.w(TAG, "SMB keep-alive failed", e)
+        }
+    }
 
     @Synchronized
     fun connect(config: ConnectionConfig) {
@@ -190,6 +248,8 @@ class SmbConnection {
     }
 
     companion object {
+        private const val TAG = "SmbConnection"
+        private const val KEEP_ALIVE_INTERVAL_SECONDS = 30L
         private val instance = SmbConnection()
 
         fun getInstance(): SmbConnection = instance

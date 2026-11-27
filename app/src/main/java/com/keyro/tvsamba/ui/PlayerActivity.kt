@@ -106,6 +106,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        SmbConnection.getInstance().acquireKeepAlive()
         initializePlayer()
     }
 
@@ -121,6 +122,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         releasePlayer()
+        SmbConnection.getInstance().releaseKeepAlive()
         super.onStop()
     }
 
