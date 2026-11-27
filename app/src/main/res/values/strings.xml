@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">SMB-VIDEO-PLAYER</string>
+    <string name="login_title">Conectar a un servidor SMB</string>
+    <string name="login_subtitle">Introduce sólo la IP y la contraseña. Los recursos compartidos se descubrirán automáticamente.</string>
+    <string name="host_label">IP o nombre del servidor</string>
+    <string name="password_label">Contraseña (opcional)</string>
+    <string name="connect">Conectar</string>
+    <string name="select_share">Selecciona un recurso compartido</string>
+    <string name="select_share_subtitle">La sesión ya está autenticada. Elige el recurso que quieres explorar.</string>
+    <string name="no_shares_found">No se encontraron recursos compartidos accesibles.</string>
+    <string name="video_only">Sólo se pueden reproducir archivos de vídeo</string>
+    <string name="login_error">No se pudo conectar. Comprueba la IP, el recurso y las credenciales.</string>
+    <string name="empty_folder">Esta carpeta está vacía.</string>
+    <string name="add_favorite">Añadir a favoritos</string>
+    <string name="remove_favorite">Quitar de favoritos</string>
+    <string name="favorite_added">Carpeta añadida a favoritos</string>
+    <string name="favorite_removed">Carpeta eliminada de favoritos</string>
+    <string name="refresh">Actualizar</string>
+    <string name="change_connection">Cambiar conexión</string>
+    <string name="change_connection_title">¿Cambiar conexión?</string>
+    <string name="change_connection_message">Se borrará la sesión guardada y tendrás que introducir una nueva IP y contraseña.</string>
+    <string name="exit_app">Salir de la app</string>
+    <string name="exit_app_title">¿Salir de SMB-VIDEO-PLAYER?</string>
+    <string name="exit_app_message">La aplicación se cerrará.</string>
+    <string name="cancel">Cancelar</string>
+    <string name="continue_watching">Continuar viendo...</string>
+    <string name="remove_continue_title">Quitar de Continuar viendo</string>
+    <string name="remove_continue_message">¿Quieres quitar "%1$s" de Continuar viendo?</string>
+    <string name="remove_continue_confirm">Quitar</string>
+    <string name="continue_removed">Elemento eliminado de Continuar viendo</string>
+    <string name="playback_error">No se pudo reproducir el archivo. Puede que el códec no sea compatible con este dispositivo.</string>
+</resources>

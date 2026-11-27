@@ -1,0 +1,12 @@
+<resources>
+    <color name="background">#1E1F22</color>
+    <color name="surface">#2B2D31</color>
+    <color name="surface_focused">#404249</color>
+    <color name="accent">#5865F2</color>
+    <color name="text_primary">#F2F3F5</color>
+    <color name="text_secondary">#B5BAC1</color>
+    <color name="error">#F23F42</color>
+    <color name="danger_focused">#4A2528</color>
+    <color name="danger_pressed">#6B3034</color>
+    <color name="launcher_background">#0071E9</color>
+</resources>
