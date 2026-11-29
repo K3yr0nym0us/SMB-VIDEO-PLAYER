@@ -11,16 +11,26 @@ import com.keyro.tvsamba.data.WatchCheckpoint
 class SeekableMatroskaExtractor(
     private val delegate: Extractor,
     initialCheckpoints: List<WatchCheckpoint>,
-    durationUsHint: Long
+    durationUsHint: Long,
+    private val indexLoader: (() -> MatroskaIndex?)? = null
 ) : Extractor by delegate {
 
     private val seekMap = DynamicSeekMap(initialCheckpoints, durationUsHint)
+
+    @Volatile
+    private var indexAttempted = false
 
     fun updateIndex(checkpoints: List<WatchCheckpoint>, durationUs: Long) {
         seekMap.update(checkpoints, durationUs)
     }
 
     override fun init(output: ExtractorOutput) {
+        if (seekMap.isEmpty() && !indexAttempted && indexLoader != null) {
+            indexAttempted = true
+            indexLoader.invoke()?.let { index ->
+                seekMap.update(index.checkpoints, index.durationUs)
+            }
+        }
         delegate.init(object : ExtractorOutput by output {
             override fun seekMap(map: SeekMap) {
                 seekMap.setDelegateDuration(map.durationUs)
@@ -44,6 +54,8 @@ class SeekableMatroskaExtractor(
         @Volatile
         private var indexDurationUs: Long = durationUsHint
 
+        fun isEmpty(): Boolean = checkpoints.isEmpty()
+
         fun update(newCheckpoints: List<WatchCheckpoint>, durationUs: Long) {
             if (newCheckpoints.isNotEmpty()) checkpoints = newCheckpoints.sortedBy { it.timeUs }
             if (durationUs > 0L) indexDurationUs = durationUs
@@ -53,7 +65,7 @@ class SeekableMatroskaExtractor(
             if (durationUs > 0L) delegateDurationUs = durationUs
         }
 
-        override fun isSeekable(): Boolean = true
+        override fun isSeekable(): Boolean = checkpoints.isNotEmpty()
 
         override fun getDurationUs(): Long {
             return when {

@@ -59,7 +59,6 @@ class SmbDataSource(
     override fun read(buffer: ByteArray, offset: Int, readLength: Int): Int {
         if (handle == null) throw IOException("El origen SMB no está abierto")
         if (readLength <= 0) return 0
-        if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
 
         if (bufferPosition >= bufferLimit) {
             fillBuffer()
@@ -88,7 +87,14 @@ class SmbDataSource(
 
                 val readStart = position
                 val read = connection.read(opened, readBuffer, 0, requested, position)
-                if (read <= 0) {
+                if (read < 0) {
+                    // smbj devuelve -1 cuando el servidor informa fin de archivo.
+                    bytesRemaining = 0
+                    bufferPosition = 0
+                    bufferLimit = 0
+                    return
+                }
+                if (read == 0) {
                     throw IOException("La lectura SMB no devolvió datos")
                 }
 

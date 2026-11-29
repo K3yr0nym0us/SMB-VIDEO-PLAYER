@@ -199,11 +199,28 @@ class BrowserFragment : Fragment() {
     }
 
     private fun openVideo(path: String, title: String) {
-        startActivity(
-            Intent(requireContext(), PlayerActivity::class.java)
-                .putExtra(PlayerActivity.EXTRA_PATH, path)
-                .putExtra(PlayerActivity.EXTRA_TITLE, title)
-        )
+        val intent = Intent(requireContext(), PlayerActivity::class.java)
+            .putExtra(PlayerActivity.EXTRA_PATH, path)
+            .putExtra(PlayerActivity.EXTRA_TITLE, title)
+
+        val parent = SmbPaths.parent(path)
+        if (parent == currentPath) {
+            val videos = currentEntries.filter { it.isVideo }
+            val index = videos.indexOfFirst { SmbPaths.join(currentPath, it.name) == path }
+            if (index >= 0 && videos.size > 1) {
+                intent.putStringArrayListExtra(
+                    PlayerActivity.EXTRA_PLAYLIST_PATHS,
+                    ArrayList(videos.map { SmbPaths.join(currentPath, it.name) })
+                )
+                intent.putStringArrayListExtra(
+                    PlayerActivity.EXTRA_PLAYLIST_TITLES,
+                    ArrayList(videos.map { it.name })
+                )
+                intent.putExtra(PlayerActivity.EXTRA_PLAYLIST_INDEX, index)
+            }
+        }
+
+        startActivity(intent)
     }
 
     private fun loadFavorites() {
