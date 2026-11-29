@@ -15,18 +15,22 @@ import kotlin.math.roundToLong
  */
 data class MatroskaIndex(
     val checkpoints: List<WatchCheckpoint>,
-    val durationUs: Long
+    val durationUs: Long,
 )
 
+// El parser EBML usa varios break por bucle de forma intencional para validar
+// tamaños de elemento; separarlo en funciones dificultaría seguir el formato.
+@Suppress("LoopWithTooManyJumpStatements")
 class MatroskaCueIndex private constructor(
     private val fileLength: Long,
-    private val readAt: (position: Long, length: Int) -> ByteArray
+    private val readAt: (position: Long, length: Int) -> ByteArray,
 ) {
     private var segmentDataStart = 0L
     private var segmentDataEnd = fileLength
     private var timecodeScaleNs = DEFAULT_TIMECODE_SCALE_NS
     private var durationUs = 0L
 
+    @Suppress("CyclomaticComplexMethod")
     fun build(): MatroskaIndex {
         if (fileLength <= 0L) return MatroskaIndex(emptyList(), 0L)
 
@@ -36,11 +40,12 @@ class MatroskaCueIndex private constructor(
             val element = parseHeader(header, position.toInt()) ?: break
             if (element.id == ID_SEGMENT) {
                 segmentDataStart = element.dataPosition
-                segmentDataEnd = if (element.unknownSize) {
-                    fileLength
-                } else {
-                    minOf(fileLength, element.dataPosition + element.size)
-                }
+                segmentDataEnd =
+                    if (element.unknownSize) {
+                        fileLength
+                    } else {
+                        minOf(fileLength, element.dataPosition + element.size)
+                    }
                 break
             }
             if (element.unknownSize) break
@@ -70,11 +75,12 @@ class MatroskaCueIndex private constructor(
             position2 = element.dataPosition + element.size
         }
 
-        var cuesPosition = if (cuesRelativePosition >= 0L) {
-            segmentDataStart + cuesRelativePosition
-        } else {
-            -1L
-        }
+        var cuesPosition =
+            if (cuesRelativePosition >= 0L) {
+                segmentDataStart + cuesRelativePosition
+            } else {
+                -1L
+            }
         if (cuesPosition < 0L || !looksLikeCues(cuesPosition)) {
             cuesPosition = findCuesInTail()
         }
@@ -111,7 +117,11 @@ class MatroskaCueIndex private constructor(
             .distinctBy { it.bytePosition }
     }
 
-    private fun parseCuePoint(data: ByteArray, start: Int, end: Int): WatchCheckpoint? {
+    private fun parseCuePoint(
+        data: ByteArray,
+        start: Int,
+        end: Int,
+    ): WatchCheckpoint? {
         var timecode: Long? = null
         var clusterPosition: Long? = null
         var position = start
@@ -232,7 +242,10 @@ class MatroskaCueIndex private constructor(
         return element.copy(dataPosition = position + element.dataPosition)
     }
 
-    private fun parseHeader(data: ByteArray, offset: Int): Element? {
+    private fun parseHeader(
+        data: ByteArray,
+        offset: Int,
+    ): Element? {
         val id = readId(data, offset) ?: return null
         val size = readVint(data, offset + id.second) ?: return null
         val headerSize = id.second + size.second
@@ -241,11 +254,14 @@ class MatroskaCueIndex private constructor(
             id = id.first,
             size = size.first,
             dataPosition = dataPosition.toLong(),
-            unknownSize = size.first == UNKNOWN_SIZE
+            unknownSize = size.first == UNKNOWN_SIZE,
         )
     }
 
-    private fun readId(data: ByteArray, offset: Int): Pair<Long, Int>? {
+    private fun readId(
+        data: ByteArray,
+        offset: Int,
+    ): Pair<Long, Int>? {
         if (offset < 0 || offset >= data.size) return null
         val length = vintLength(data[offset].toInt() and 0xFF)
         if (length == 0 || offset + length > data.size) return null
@@ -256,7 +272,10 @@ class MatroskaCueIndex private constructor(
         return value to length
     }
 
-    private fun readVint(data: ByteArray, offset: Int): Pair<Long, Int>? {
+    private fun readVint(
+        data: ByteArray,
+        offset: Int,
+    ): Pair<Long, Int>? {
         if (offset < 0 || offset >= data.size) return null
         val first = data[offset].toInt() and 0xFF
         val length = vintLength(first)
@@ -276,7 +295,11 @@ class MatroskaCueIndex private constructor(
         return 0
     }
 
-    private fun readUnsigned(data: ByteArray, offset: Int, size: Int): Long {
+    private fun readUnsigned(
+        data: ByteArray,
+        offset: Int,
+        size: Int,
+    ): Long {
         if (size <= 0 || size > 8 || offset < 0 || offset + size > data.size) return 0L
         var value = 0L
         for (index in 0 until size) {
@@ -285,7 +308,11 @@ class MatroskaCueIndex private constructor(
         return value
     }
 
-    private fun readFloat(data: ByteArray, offset: Int, size: Int): Double {
+    private fun readFloat(
+        data: ByteArray,
+        offset: Int,
+        size: Int,
+    ): Double {
         if (offset < 0 || offset + size > data.size) return 0.0
         return when (size) {
             4 -> {
@@ -310,7 +337,7 @@ class MatroskaCueIndex private constructor(
         val id: Long,
         val size: Long,
         val dataPosition: Long,
-        val unknownSize: Boolean
+        val unknownSize: Boolean,
     )
 
     companion object {
@@ -339,9 +366,13 @@ class MatroskaCueIndex private constructor(
         private const val ID_CUE_TRACK_POSITIONS = 0xB7L
         private const val ID_CUE_CLUSTER_POSITION = 0xF1L
 
-        fun load(connection: SmbConnection, path: String): MatroskaIndex {
-            val handle = runCatching { connection.open(path) }.getOrNull()
-                ?: return MatroskaIndex(emptyList(), 0L)
+        fun load(
+            connection: SmbConnection,
+            path: String,
+        ): MatroskaIndex {
+            val handle =
+                runCatching { connection.open(path) }.getOrNull()
+                    ?: return MatroskaIndex(emptyList(), 0L)
             return try {
                 val length = connection.length(handle)
                 MatroskaCueIndex(length) { position, count ->

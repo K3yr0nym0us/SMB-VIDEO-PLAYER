@@ -36,7 +36,10 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+    override fun onKeyDown(
+        keyCode: Int,
+        event: KeyEvent?,
+    ): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK &&
             System.currentTimeMillis() - PlayerActivity.lastPlayerFinishedAt > 500L
         ) {

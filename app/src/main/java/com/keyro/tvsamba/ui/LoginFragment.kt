@@ -21,12 +21,19 @@ class LoginFragment : Fragment() {
     private val binding get() = requireNotNull(_binding)
     private lateinit var sessionStore: SessionStore
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
         _binding = FragmentLoginBinding.inflate(inflater, container, false)
         return binding.root
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
         super.onViewCreated(view, savedInstanceState)
         sessionStore = SessionStore(requireContext())
 
@@ -55,22 +62,24 @@ class LoginFragment : Fragment() {
             return
         }
 
-        val config = ConnectionConfig(
-            host = host,
-            port = 445,
-            share = "",
-            username = "",
-            password = password
-        )
+        val config =
+            ConnectionConfig(
+                host = host,
+                port = 445,
+                share = "",
+                username = "",
+                password = password,
+            )
         setBusy(true)
 
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val shares = withContext(Dispatchers.IO) {
-                    val connection = SmbConnection.getInstance()
-                    connection.connect(config)
-                    connection.listShares()
-                }
+                val shares =
+                    withContext(Dispatchers.IO) {
+                        val connection = SmbConnection.getInstance()
+                        connection.connect(config)
+                        connection.listShares()
+                    }
 
                 sessionStore.save(config)
                 when {
@@ -78,9 +87,10 @@ class LoginFragment : Fragment() {
                         showError(getString(R.string.no_shares_found))
                     }
                     shares.size == 1 -> {
-                        val selected = withContext(Dispatchers.IO) {
-                            SmbConnection.getInstance().selectShare(shares.first())
-                        }
+                        val selected =
+                            withContext(Dispatchers.IO) {
+                                SmbConnection.getInstance().selectShare(shares.first())
+                            }
                         sessionStore.save(selected)
                         (activity as? MainActivity)?.showBrowser()
                     }

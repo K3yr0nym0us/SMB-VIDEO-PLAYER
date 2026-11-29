@@ -1,0 +1,61 @@
+# Pantallas y navegación.
+activities:
+  MainActivity:
+    layout: res/layout/activity_main.xml
+    orientation: landscape
+    fragments:
+      - LoginFragment
+      - SharePickerFragment
+      - BrowserFragment
+  PlayerActivity:
+    layout: res/layout/activity_player.xml
+    orientation: landscape
+    theme: Theme.TvSamba.Player
+    extras:
+      - extra_path
+      - extra_title
+      - extra_playlist_paths
+      - extra_playlist_titles
+      - extra_playlist_index
+
+fragments:
+  LoginFragment:
+    layout: res/layout/fragment_login.xml
+    inputs: [host, password]
+    action: Conectar y descubrir shares
+  SharePickerFragment:
+    layout: res/layout/fragment_share_picker.xml
+    action: Elegir share y persistir la sesión
+  BrowserFragment:
+    layout: res/layout/fragment_browser.xml
+    sections: [continuar viendo, favoritos, directorio actual]
+    actions: [abrir carpeta, reproducir vídeo, favorito, recargar, cambiar conexión]
+    listing:
+      shows: [carpetas, MP4, M4V, MKV]
+      hides: [archivos no reproducibles, archivos ocultos]
+    loading:
+      style: Fila con ProgressBar dentro del RecyclerView
+      keeps_visible: [continuar viendo, favoritos]
+
+navigation:
+  - from: LoginFragment
+    condition: 1 share
+    to: BrowserFragment
+  - from: LoginFragment
+    condition: más de 1 share
+    to: SharePickerFragment
+  - from: SharePickerFragment
+    condition: share elegido
+    to: BrowserFragment
+  - from: BrowserFragment
+    condition: archivo de vídeo
+    to: PlayerActivity
+
+keys:
+  back:
+    browser: Sube un directorio; en la raíz muestra la confirmación de salida.
+    player: Cierra los controles o guarda el progreso y sale.
+  menu:
+    browser: Alterna el favorito de la carpeta actual.
+  dpad:
+    browser: Navegación por la cuadrícula de 4 columnas.

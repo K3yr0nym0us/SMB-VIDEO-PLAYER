@@ -1,0 +1,23 @@
+# Índice de documentación de SMB-VIDEO-PLAYER.
+project:
+  name: SMB-VIDEO-PLAYER
+  package: com.keyro.tvsamba
+  version: 0.1.0
+  version_code: 1
+  platform: Android TV (leanback)
+  language: es
+  min_sdk: 24
+  target_sdk: 35
+  compile_sdk: 35
+  target_device: Chromecast HD (armeabi-v7a, API 34)
+
+documents:
+  architecture: architecture.yaml
+  screens: screens.yaml
+  data: data.yaml
+  smb: smb.yaml
+  playback: playback.yaml
+  build: build.yaml
+  quality: quality.yaml
+
+updated: 2026-11-28

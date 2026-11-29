@@ -37,7 +37,7 @@ class SessionStore(context: Context) {
                 port = prefs.getInt(KEY_PORT, 445),
                 share = share,
                 username = prefs.getString(KEY_USERNAME, "").orEmpty(),
-                password = decrypt(cipherText, iv)
+                password = decrypt(cipherText, iv),
             )
         }.getOrNull()
     }
@@ -54,7 +54,10 @@ class SessionStore(context: Context) {
             Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
     }
 
-    private fun decrypt(cipherText: String, ivText: String): String {
+    private fun decrypt(
+        cipherText: String,
+        ivText: String,
+    ): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         val iv = Base64.decode(ivText, Base64.NO_WRAP)
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
@@ -69,14 +72,15 @@ class SessionStore(context: Context) {
         }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
+        val spec =
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
         generator.init(spec)
         return generator.generateKey()
     }

@@ -44,13 +44,22 @@ class BrowserFragment : Fragment() {
     private var favorites = mutableListOf<Favorite>()
     private var loadJob: Job? = null
     private var loadGeneration = 0
+    private var firstResume = true
+    private var isLoading = false
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
         _binding = FragmentBrowserBinding.inflate(inflater, container, false)
         return binding.root
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
         super.onViewCreated(view, savedInstanceState)
         sessionStore = SessionStore(requireContext())
         favoriteStore = FavoriteStore(requireContext())
@@ -77,6 +86,12 @@ class BrowserFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        // onViewCreated ya carga favoritos y la ruta; evitar el trabajo duplicado
+        // en el primer resume (solo se refresca al volver de otra pantalla).
+        if (firstResume) {
+            firstResume = false
+            return
+        }
         if (::watchStore.isInitialized && ::config.isInitialized) {
             currentContinue = watchStore.load(config)
             refreshDirectoryData()
@@ -85,23 +100,35 @@ class BrowserFragment : Fragment() {
     }
 
     private fun setupLists() {
-        directoryAdapter = DirectoryAdapter(
-            onFavoriteClick = { favorite -> loadPath(favorite.path) },
-            onContinueClick = { progress -> openVideo(progress.path, progress.title) },
-            onContinueLongClick = { progress -> confirmRemoveContinue(progress) },
-            onEntryClick = { entry ->
-                if (entry.isDirectory) openFolder(entry) else openEntry(entry)
-            }
-        )
+        directoryAdapter =
+            DirectoryAdapter(
+                onFavoriteClick = { favorite -> loadPath(favorite.path) },
+                onContinueClick = { progress -> openVideo(progress.path, progress.title) },
+                onContinueLongClick = { progress -> confirmRemoveContinue(progress) },
+                onEntryClick = { entry ->
+                    if (entry.isDirectory) openFolder(entry) else openEntry(entry)
+                },
+            )
 
         val grid = GridLayoutManager(requireContext(), 4)
-        grid.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-            override fun getSpanSize(position: Int): Int {
-                val type = directoryAdapter.getItemViewType(position)
-                return if (type == DirectoryAdapter.TYPE_DIVIDER || type == DirectoryAdapter.TYPE_HEADER) 4 else 1
+        grid.spanSizeLookup =
+            object : GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int): Int {
+                    val type = directoryAdapter.getItemViewType(position)
+                    return when (type) {
+                        DirectoryAdapter.TYPE_DIVIDER,
+                        DirectoryAdapter.TYPE_HEADER,
+                        DirectoryAdapter.TYPE_LOADING,
+                        -> 4
+                        else -> 1
+                    }
+                }
+            }.apply {
+                isSpanIndexCacheEnabled = true
+                isSpanGroupIndexCacheEnabled = true
             }
-        }
         binding.entriesList.layoutManager = grid
+        binding.entriesList.setHasFixedSize(true)
         binding.entriesList.adapter = directoryAdapter
     }
 
@@ -122,11 +149,12 @@ class BrowserFragment : Fragment() {
 
     private fun updateConnectionLabel() {
         val path = SmbPaths.normalize(currentPath)
-        binding.connectionText.text = if (path.isEmpty()) {
-            "\\${config.share}"
-        } else {
-            "\\${config.share}\\$path"
-        }
+        binding.connectionText.text =
+            if (path.isEmpty()) {
+                "\\${config.share}"
+            } else {
+                "\\${config.share}\\$path"
+            }
     }
 
     private fun loadPath(path: String) {
@@ -134,42 +162,44 @@ class BrowserFragment : Fragment() {
         loadJob?.cancel()
         setLoading(true)
 
-        loadJob = viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val entries = withContext(Dispatchers.IO) {
-                    val connection = SmbConnection.getInstance()
-                    if (!connection.isConnectedTo(config)) connection.connect(config)
-                    try {
-                        connection.list(path)
-                    } catch (error: Exception) {
-                        connection.connect(config)
-                        connection.list(path)
+        loadJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val entries =
+                        withContext(Dispatchers.IO) {
+                            val connection = SmbConnection.getInstance()
+                            if (!connection.isConnectedTo(config)) connection.connect(config)
+                            try {
+                                connection.list(path)
+                            } catch (error: Exception) {
+                                connection.connect(config)
+                                connection.list(path)
+                            }
+                        }
+                    if (request != loadGeneration) return@launch
+
+                    currentPath = SmbPaths.normalize(path)
+                    currentEntries = entries.filter { it.isDirectory || it.isVideo }
+                    currentContinue = watchStore.load(config)
+                    setLoading(false)
+                    updateConnectionLabel()
+                    updateFavoriteButton()
+                    focusFirstEntry()
+
+                    if (currentEntries.isEmpty()) {
+                        binding.statusText.setText(R.string.empty_folder)
+                        binding.statusText.visibility = View.VISIBLE
+                    } else {
+                        binding.statusText.visibility = View.GONE
                     }
-                }
-                if (request != loadGeneration) return@launch
-
-                currentPath = SmbPaths.normalize(path)
-                currentEntries = entries
-                currentContinue = watchStore.load(config)
-                refreshDirectoryData()
-                updateConnectionLabel()
-                updateFavoriteButton()
-                setLoading(false)
-                focusFirstEntry()
-
-                if (entries.isEmpty()) {
-                    binding.statusText.setText(R.string.empty_folder)
+                } catch (error: Throwable) {
+                    if (request != loadGeneration) return@launch
+                    setLoading(false)
+                    android.util.Log.e("BrowserFragment", "No se pudo cargar $path", error)
+                    binding.statusText.setText(R.string.player_connection_error)
                     binding.statusText.visibility = View.VISIBLE
-                } else {
-                    binding.statusText.visibility = View.GONE
                 }
-            } catch (error: Throwable) {
-                if (request != loadGeneration) return@launch
-                setLoading(false)
-                binding.statusText.text = error.message ?: getString(R.string.login_error)
-                binding.statusText.visibility = View.VISIBLE
             }
-        }
     }
 
     fun handleBack(): Boolean {
@@ -198,10 +228,14 @@ class BrowserFragment : Fragment() {
         openVideo(SmbPaths.join(currentPath, entry.name), entry.name)
     }
 
-    private fun openVideo(path: String, title: String) {
-        val intent = Intent(requireContext(), PlayerActivity::class.java)
-            .putExtra(PlayerActivity.EXTRA_PATH, path)
-            .putExtra(PlayerActivity.EXTRA_TITLE, title)
+    private fun openVideo(
+        path: String,
+        title: String,
+    ) {
+        val intent =
+            Intent(requireContext(), PlayerActivity::class.java)
+                .putExtra(PlayerActivity.EXTRA_PATH, path)
+                .putExtra(PlayerActivity.EXTRA_TITLE, title)
 
         val parent = SmbPaths.parent(path)
         if (parent == currentPath) {
@@ -210,11 +244,11 @@ class BrowserFragment : Fragment() {
             if (index >= 0 && videos.size > 1) {
                 intent.putStringArrayListExtra(
                     PlayerActivity.EXTRA_PLAYLIST_PATHS,
-                    ArrayList(videos.map { SmbPaths.join(currentPath, it.name) })
+                    ArrayList(videos.map { SmbPaths.join(currentPath, it.name) }),
                 )
                 intent.putStringArrayListExtra(
                     PlayerActivity.EXTRA_PLAYLIST_TITLES,
-                    ArrayList(videos.map { it.name })
+                    ArrayList(videos.map { it.name }),
                 )
                 intent.putExtra(PlayerActivity.EXTRA_PLAYLIST_INDEX, index)
             }
@@ -225,13 +259,20 @@ class BrowserFragment : Fragment() {
 
     private fun loadFavorites() {
         favorites = favoriteStore.load(config).toMutableList()
+        // Datos locales: se muestran aunque el directorio tarde en cargar.
+        currentContinue = watchStore.load(config)
         refreshDirectoryData()
         updateFavoriteButton()
     }
 
     private fun refreshDirectoryData() {
         if (::directoryAdapter.isInitialized) {
-            directoryAdapter.submitData(favorites, currentEntries, currentContinue)
+            directoryAdapter.submitData(
+                favorites = favorites,
+                entries = if (isLoading) emptyList() else currentEntries,
+                continueWatching = currentContinue,
+                loading = isLoading,
+            )
         }
     }
 
@@ -244,8 +285,8 @@ class BrowserFragment : Fragment() {
             favorites.add(
                 Favorite(
                     path = currentPath,
-                    label = SmbPaths.displayName(currentPath, config.share)
-                )
+                    label = SmbPaths.displayName(currentPath, config.share),
+                ),
             )
             Toast.makeText(requireContext(), R.string.favorite_added, Toast.LENGTH_SHORT).show()
         }
@@ -257,11 +298,12 @@ class BrowserFragment : Fragment() {
     private fun updateFavoriteButton() {
         val isFavorite = favorites.any { it.path == currentPath }
         binding.favoriteButton.setImageResource(
-            if (isFavorite) R.drawable.ic_star else R.drawable.ic_star_outline
+            if (isFavorite) R.drawable.ic_star else R.drawable.ic_star_outline,
         )
-        binding.favoriteButton.contentDescription = getString(
-            if (isFavorite) R.string.remove_favorite else R.string.add_favorite
-        )
+        binding.favoriteButton.contentDescription =
+            getString(
+                if (isFavorite) R.string.remove_favorite else R.string.add_favorite,
+            )
     }
 
     private fun focusFirstEntry() {
@@ -271,7 +313,10 @@ class BrowserFragment : Fragment() {
             var target = RecyclerView.NO_POSITION
             for (position in 0 until count) {
                 val type = directoryAdapter.getItemViewType(position)
-                if (type != DirectoryAdapter.TYPE_DIVIDER && type != DirectoryAdapter.TYPE_HEADER) {
+                if (type != DirectoryAdapter.TYPE_DIVIDER &&
+                    type != DirectoryAdapter.TYPE_HEADER &&
+                    type != DirectoryAdapter.TYPE_LOADING
+                ) {
                     target = position
                     break
                 }
@@ -289,9 +334,11 @@ class BrowserFragment : Fragment() {
     }
 
     private fun setLoading(loading: Boolean) {
-        binding.progress.visibility = if (loading) View.VISIBLE else View.GONE
-        binding.entriesList.visibility = if (loading) View.GONE else View.VISIBLE
+        // El spinner vive como una fila dentro de la lista de navegación:
+        // "Continuar viendo" y los favoritos permanecen visibles.
+        isLoading = loading
         if (loading) binding.statusText.visibility = View.GONE
+        refreshDirectoryData()
     }
 
     private fun confirmChangeConnection() {
@@ -304,17 +351,18 @@ class BrowserFragment : Fragment() {
     }
 
     private fun confirmRemoveContinue(progress: WatchProgress) {
-        val dialog = AlertDialog.Builder(requireContext())
-            .setTitle(R.string.remove_continue_title)
-            .setMessage(getString(R.string.remove_continue_message, progress.title))
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.remove_continue_confirm) { _, _ ->
-                watchStore.remove(config, progress.path)
-                currentContinue = watchStore.load(config)
-                refreshDirectoryData()
-                Toast.makeText(requireContext(), R.string.continue_removed, Toast.LENGTH_SHORT).show()
-            }
-            .create()
+        val dialog =
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.remove_continue_title)
+                .setMessage(getString(R.string.remove_continue_message, progress.title))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.remove_continue_confirm) { _, _ ->
+                    watchStore.remove(config, progress.path)
+                    currentContinue = watchStore.load(config)
+                    refreshDirectoryData()
+                    Toast.makeText(requireContext(), R.string.continue_removed, Toast.LENGTH_SHORT).show()
+                }
+                .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
         }
@@ -322,15 +370,16 @@ class BrowserFragment : Fragment() {
     }
 
     private fun confirmExit() {
-        val dialog = AlertDialog.Builder(requireContext())
-            .setTitle(R.string.exit_app_title)
-            .setMessage(R.string.exit_app_message)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.exit_app) { _, _ ->
-                clearAppCache()
-                requireActivity().finish()
-            }
-            .create()
+        val dialog =
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.exit_app_title)
+                .setMessage(R.string.exit_app_message)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.exit_app) { _, _ ->
+                    clearAppCache()
+                    requireActivity().finish()
+                }
+                .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
         }

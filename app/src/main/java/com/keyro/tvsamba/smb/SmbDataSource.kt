@@ -16,7 +16,7 @@ class SmbDataSource(
     private val path: String,
     private val uri: Uri,
     private val onPosition: ((Long) -> Unit)? = null,
-    private val onClusterPosition: ((Long) -> Unit)? = null
+    private val onClusterPosition: ((Long) -> Unit)? = null,
 ) : DataSource {
     private var handle: SmbConnection.FileHandle? = null
     private var position = 0L
@@ -40,7 +40,7 @@ class SmbDataSource(
             handle = null
             throw DataSourceException(
                 IOException("Posición SMB fuera de rango"),
-                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
+                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
             )
         }
 
@@ -48,15 +48,20 @@ class SmbDataSource(
         bufferPosition = 0
         bufferLimit = 0
         val available = totalLength - start
-        bytesRemaining = if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
-            available
-        } else {
-            minOf(dataSpec.length, available)
-        }
+        bytesRemaining =
+            if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
+                available
+            } else {
+                minOf(dataSpec.length, available)
+            }
         return bytesRemaining
     }
 
-    override fun read(buffer: ByteArray, offset: Int, readLength: Int): Int {
+    override fun read(
+        buffer: ByteArray,
+        offset: Int,
+        readLength: Int,
+    ): Int {
         if (handle == null) throw IOException("El origen SMB no está abierto")
         if (readLength <= 0) return 0
 
@@ -159,7 +164,7 @@ class SmbDataSourceFactory(
     private val path: String,
     private val uri: Uri,
     private val onPosition: ((Long) -> Unit)? = null,
-    private val onClusterPosition: ((Long) -> Unit)? = null
+    private val onClusterPosition: ((Long) -> Unit)? = null,
 ) : DataSource.Factory {
     override fun createDataSource(): DataSource = SmbDataSource(connection, path, uri, onPosition, onClusterPosition)
 }

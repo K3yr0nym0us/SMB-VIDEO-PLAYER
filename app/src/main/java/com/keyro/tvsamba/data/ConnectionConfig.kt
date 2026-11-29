@@ -5,7 +5,7 @@ data class ConnectionConfig(
     val port: Int,
     val share: String,
     val username: String,
-    val password: String
+    val password: String,
 ) {
     val connectionKey: String
         get() = "${host.trim().lowercase()}:$port/${share.trim().lowercase()}"

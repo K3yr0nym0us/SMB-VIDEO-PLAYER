@@ -12,15 +12,17 @@ class SeekableMatroskaExtractor(
     private val delegate: Extractor,
     initialCheckpoints: List<WatchCheckpoint>,
     durationUsHint: Long,
-    private val indexLoader: (() -> MatroskaIndex?)? = null
+    private val indexLoader: (() -> MatroskaIndex?)? = null,
 ) : Extractor by delegate {
-
     private val seekMap = DynamicSeekMap(initialCheckpoints, durationUsHint)
 
     @Volatile
     private var indexAttempted = false
 
-    fun updateIndex(checkpoints: List<WatchCheckpoint>, durationUs: Long) {
+    fun updateIndex(
+        checkpoints: List<WatchCheckpoint>,
+        durationUs: Long,
+    ) {
         seekMap.update(checkpoints, durationUs)
     }
 
@@ -28,22 +30,24 @@ class SeekableMatroskaExtractor(
         if (seekMap.isEmpty() && !indexAttempted && indexLoader != null) {
             indexAttempted = true
             indexLoader.invoke()?.let { index ->
-                seekMap.update(index.checkpoints, index.durationUs)
+                updateIndex(index.checkpoints, index.durationUs)
             }
         }
-        delegate.init(object : ExtractorOutput by output {
-            override fun seekMap(map: SeekMap) {
-                seekMap.setDelegateDuration(map.durationUs)
-                output.seekMap(seekMap)
-            }
-        })
+        delegate.init(
+            object : ExtractorOutput by output {
+                override fun seekMap(map: SeekMap) {
+                    seekMap.setDelegateDuration(map.durationUs)
+                    output.seekMap(seekMap)
+                }
+            },
+        )
     }
 
     override fun getUnderlyingImplementation(): Extractor = delegate.getUnderlyingImplementation()
 
     private class DynamicSeekMap(
         checkpoints: List<WatchCheckpoint>,
-        durationUsHint: Long
+        durationUsHint: Long,
     ) : SeekMap {
         @Volatile
         private var checkpoints: List<WatchCheckpoint> = checkpoints.sortedBy { it.timeUs }
@@ -56,7 +60,10 @@ class SeekableMatroskaExtractor(
 
         fun isEmpty(): Boolean = checkpoints.isEmpty()
 
-        fun update(newCheckpoints: List<WatchCheckpoint>, durationUs: Long) {
+        fun update(
+            newCheckpoints: List<WatchCheckpoint>,
+            durationUs: Long,
+        ) {
             if (newCheckpoints.isNotEmpty()) checkpoints = newCheckpoints.sortedBy { it.timeUs }
             if (durationUs > 0L) indexDurationUs = durationUs
         }

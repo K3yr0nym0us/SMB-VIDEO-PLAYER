@@ -1,6 +1,8 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.ktlint)
+    alias(libs.plugins.detekt)
 }
 
 android {
@@ -13,6 +15,16 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+
+        ndk {
+            // El dispositivo objetivo (Chromecast HD) es armeabi-v7a. Añade "arm64-v8a"
+            // si en el futuro necesitas instalar la app en un dispositivo 64 bits.
+            abiFilters += "armeabi-v7a"
+        }
+
+        // La interfaz solo existe en español: no empaquetar las ~84 traducciones
+        // de AppCompat/Material para recortar resources.arsc.
+        resourceConfigurations += listOf("es")
     }
 
     buildTypes {
@@ -41,6 +53,9 @@ android {
 
     packaging {
         jniLibs {
+            // El .so de FFmpeg ya viene sin secciones de depuración (verificado con
+            // la AAR). Se mantiene el keep para no invocar llvm-strip, que falla al
+            // arrancar en este entorno de Windows.
             keepDebugSymbols += "**/libffmpegJNI.so"
         }
         resources {
@@ -49,10 +64,28 @@ android {
                 "META-INF/DEPENDENCIES",
                 "META-INF/LICENSE*",
                 "META-INF/NOTICE*",
-                "META-INF/*.kotlin_module"
+                "META-INF/*.kotlin_module",
+                // Recursos de BouncyCastle (algoritmos post-cuánticos y mensajes X.509)
+                // que la app no usa; llegan de forma transitiva con dcerpc.
+                "org/bouncycastle/**"
             )
         }
     }
+}
+
+ktlint {
+    android.set(true)
+    ignoreFailures.set(false)
+    filter {
+        exclude { it.file.path.contains("${layout.buildDirectory.get().asFile.path}") }
+    }
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    parallel = true
+    config.setFrom(files("$rootDir/config/detekt/detekt.yml"))
+    source.setFrom(files("src/main/java", "src/test/java"))
 }
 
 dependencies {

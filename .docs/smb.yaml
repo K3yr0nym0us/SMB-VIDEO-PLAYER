@@ -1,0 +1,50 @@
+# Acceso SMB2/SMB3 con smbj.
+connection:
+  library: com.hierynomus:smbj:0.15.0
+  singleton: SmbConnection.getInstance()
+  timeouts:
+    connect_seconds: 15
+    read_seconds: 20
+  read_buffer_bytes: 1048576
+  directory_leasing: false
+  keep_alive:
+    interval_seconds: 30
+    method: SMB2Echo sobre la conexión activa
+    ref_count: MainActivity y PlayerActivity
+  concurrency: '@Synchronized en list, open, read, length y close'
+
+listing:
+  api: DiskShare.list(path)
+  hidden_filters: ['.', '..', '.*', FILE_ATTRIBUTE_HIDDEN]
+  order: Directorios primero; luego nombre con CASE_INSENSITIVE_ORDER
+
+data_source:
+  class: SmbDataSource
+  buffer_bytes: 524288
+  read_mode: posicional
+  retries: 3
+  eof: smbj devuelve -1 -> bytesRemaining = 0
+  cluster_scan:
+    signature: '1F 43 B6 75'
+    enabled: solo si el elemento no tiene checkpoints
+
+cue_index:
+  class: MatroskaCueIndex
+  sources: [SeekHead, búsqueda en los últimos 4 MB]
+  limits:
+    header_probe_bytes: 65536
+    cues_bytes: 16777216
+    segment_elements: 64
+  cache: ConcurrentHashMap por ruta en PlayerActivity
+  connection: Reutiliza la conexión principal
+
+extractor:
+  class: SeekableMatroskaExtractor
+  delegate: MatroskaExtractor
+  seek_map: DynamicSeekMap
+  lazy_index: Si no hay checkpoints, indexLoader se ejecuta en init()
+  seekable: checkpoints.isNotEmpty()
+
+shares:
+  discovery: dcerpc SRVSVC (ServerService.getShares1)
+  filter: tipo 0 y nombre sin sufijo $

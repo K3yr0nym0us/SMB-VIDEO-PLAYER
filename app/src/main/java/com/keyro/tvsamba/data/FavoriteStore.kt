@@ -5,7 +5,7 @@ import org.json.JSONArray
 
 data class Favorite(
     val path: String,
-    val label: String
+    val label: String,
 )
 
 class FavoriteStore(context: Context) {
@@ -24,20 +24,19 @@ class FavoriteStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun save(config: ConnectionConfig, favorites: List<Favorite>) {
+    fun save(
+        config: ConnectionConfig,
+        favorites: List<Favorite>,
+    ) {
         val array = JSONArray()
         favorites.forEach { favorite ->
             array.put(
                 org.json.JSONObject()
                     .put("path", favorite.path)
-                    .put("label", favorite.label)
+                    .put("label", favorite.label),
             )
         }
         prefs.edit().putString(keyFor(config), array.toString()).apply()
-    }
-
-    fun contains(config: ConnectionConfig, path: String): Boolean {
-        return load(config).any { it.path == path }
     }
 
     private fun keyFor(config: ConnectionConfig): String {

@@ -1,0 +1,56 @@
+# Modelos y persistencia.
+models:
+  ConnectionConfig:
+    fields: [host, port, share, username, password]
+    derived:
+      connectionKey: '<host>:<port>/<share> en minúsculas'
+      uncPath: '\\<host>\<share>'
+    note: toString oculta la contraseña.
+  Favorite:
+    fields: [path, label]
+  WatchCheckpoint:
+    fields: [timeUs, bytePosition]
+  WatchProgress:
+    fields:
+      - path
+      - title
+      - positionMs
+      - durationMs
+      - updatedAt
+      - checkpoints
+      - thumbnailPath
+      - audioLanguage
+      - subtitleLanguage
+      - subtitlesEnabled
+    derived:
+      fraction: 'positionMs / durationMs acotado a [0, 1]'
+  SmbEntry:
+    fields: [name, isDirectory, isVideo]
+
+persistence:
+  SessionStore:
+    prefs: tv_smb_session
+    encryption: AES/GCM/NoPadding
+    key_store: AndroidKeyStore
+    key_alias: tv_smb_session_key
+    keys: [host, port, share, username, password_cipher, password_iv]
+  FavoriteStore:
+    prefs: tv_smb_favorites
+    key: 'favorites_<hex(connectionKey.hashCode())>'
+    value: 'JSON [{path, label}]'
+  WatchStore:
+    prefs: tv_smb_watch
+    key: 'watch_<hex(connectionKey.hashCode())>'
+    value: JSON de WatchProgress
+    limits:
+      max_items: 24
+      max_checkpoints: 4000
+      completed_fraction: 0.9
+    writer: Executor de un hilo (watch-store-writer)
+
+thumbnails:
+  directory: filesDir
+  filename: 'watch_thumb_<abs(path.hashCode())>.jpg'
+  size_px: [320, 180]
+  refresh_interval_ms: 60000
+  cleanup: Al completar o eliminar un elemento; también al superar max_items.

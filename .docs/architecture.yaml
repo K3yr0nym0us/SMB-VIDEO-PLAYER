@@ -1,0 +1,62 @@
+# Capas, paquetes y flujos principales.
+layers:
+  ui:
+    package: com.keyro.tvsamba.ui
+    responsibility: Pantallas, navegación y presentación.
+    components:
+      MainActivity:
+        role: Contenedor de fragmentos.
+        decides: [login, selector de share, navegador]
+      PlayerActivity:
+        role: Reproducción con Media3/ExoPlayer.
+      BrowserFragment:
+        role: Navegación SMB, favoritos y "Continuar viendo".
+      LoginFragment:
+        role: Credenciales y descubrimiento de shares.
+      SharePickerFragment:
+        role: Selección del share cuando hay más de uno.
+      DirectoryAdapter:
+        role: Lista mixta (continuar, favoritos, entradas).
+        notes: Usa DiffUtil, un ViewHolder por tipo de fila y una fila de carga.
+      EntryAdapter:
+        role: Lista simple de shares en el selector.
+      ThumbnailLoader:
+        role: Caché LruCache y decodificación de miniaturas fuera del hilo principal.
+
+  data:
+    package: com.keyro.tvsamba.data
+    responsibility: Modelos y persistencia.
+    components: [ConnectionConfig, SessionStore, FavoriteStore, WatchStore]
+
+  smb:
+    package: com.keyro.tvsamba.smb
+    responsibility: Protocolo SMB y acceso a archivos.
+    components:
+      - SmbConnection
+      - SmbPaths
+      - SmbDataSource
+      - SmbDataSourceFactory
+      - MatroskaCueIndex
+      - SeekableMatroskaExtractor
+
+dependencies:
+  ui: [data, smb]
+  smb: [data]
+  data: []
+
+flows:
+  startup: |
+    MainActivity.onCreate -> SessionStore.load()
+      -> sin sesión: LoginFragment
+      -> sesión sin share: SharePickerFragment
+      -> sesión completa: BrowserFragment
+  navigation: |
+    BrowserFragment -> SmbConnection.list(path) en Dispatchers.IO
+      -> DirectoryAdapter.submitData (DiffUtil)
+  playback: |
+    BrowserFragment.openVideo -> PlayerActivity
+      -> SmbDataSourceFactory -> SmbDataSource -> SmbConnection.read
+      -> ExoPlayer + SeekableMatroskaExtractor
+  progress: |
+    PlayerActivity (cada 5 s) -> WatchStore.updateAsync
+      -> hilo "watch-store-writer" -> SharedPreferences

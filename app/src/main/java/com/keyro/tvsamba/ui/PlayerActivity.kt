@@ -25,19 +25,22 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.ui.CaptionStyleCompat
+import com.keyro.tvsamba.R
 import com.keyro.tvsamba.data.ConnectionConfig
+import com.keyro.tvsamba.data.SessionStore
 import com.keyro.tvsamba.data.WatchCheckpoint
 import com.keyro.tvsamba.data.WatchProgress
-import com.keyro.tvsamba.data.SessionStore
 import com.keyro.tvsamba.data.WatchStore
 import com.keyro.tvsamba.databinding.ActivityPlayerBinding
 import com.keyro.tvsamba.smb.MatroskaCueIndex
 import com.keyro.tvsamba.smb.MatroskaIndex
-import com.keyro.tvsamba.smb.SmbConnection
 import com.keyro.tvsamba.smb.SeekableMatroskaExtractor
+import com.keyro.tvsamba.smb.SmbConnection
 import com.keyro.tvsamba.smb.SmbDataSourceFactory
+import com.keyro.tvsamba.smb.isSmbPathMissing
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 class PlayerActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPlayerBinding
@@ -52,17 +55,20 @@ class PlayerActivity : AppCompatActivity() {
     private var currentClusterPosition = 0L
     private var cueCheckpoints: List<WatchCheckpoint> = emptyList()
     private var cueDurationUs: Long = 0L
-    private var thumbnailCaptured = false
+    private val cueIndexCache = ConcurrentHashMap<String, MatroskaIndex>()
+    private var lastThumbnailAtMs = 0L
+    private var isActivityStarted = false
     private var playlistPaths: ArrayList<String> = arrayListOf()
     private var playlistTitles: ArrayList<String> = arrayListOf()
     private var playlistIndex: Int = -1
     private val progressSaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val progressSaveRunnable = object : Runnable {
-        override fun run() {
-            saveProgress()
-            progressSaveHandler.postDelayed(this, 5_000L)
+    private val progressSaveRunnable =
+        object : Runnable {
+            override fun run() {
+                saveProgress()
+                progressSaveHandler.postDelayed(this, 5_000L)
+            }
         }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,18 +103,21 @@ class PlayerActivity : AppCompatActivity() {
                 Color.TRANSPARENT,
                 CaptionStyleCompat.EDGE_TYPE_OUTLINE,
                 Color.BLACK,
-                Typeface.DEFAULT
-            )
+                Typeface.DEFAULT,
+            ),
         )
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+    override fun onKeyDown(
+        keyCode: Int,
+        event: KeyEvent?,
+    ): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (binding.playerView.isControllerFullyVisible) {
                 binding.playerView.hideController()
                 return true
             }
-            saveProgress()
+            saveProgress(forceThumbnail = true, synchronous = true)
             lastPlayerFinishedAt = System.currentTimeMillis()
             finish()
             return true
@@ -118,6 +127,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        isActivityStarted = true
         SmbConnection.getInstance().acquireKeepAlive()
         initializePlayer()
     }
@@ -133,7 +143,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        saveProgress()
+        isActivityStarted = false
+        saveProgress(forceThumbnail = true)
         releasePlayer()
         SmbConnection.getInstance().releaseKeepAlive()
         super.onStop()
@@ -142,11 +153,12 @@ class PlayerActivity : AppCompatActivity() {
     private fun loadCurrentItemState() {
         path = playlistPaths.getOrElse(playlistIndex) { "" }
         videoTitle = playlistTitles.getOrElse(playlistIndex) { path.substringAfterLast('/') }
-        savedProgress = watchConfig?.let { config ->
-            watchStore.load(config).firstOrNull { it.path == path }
-        }
+        savedProgress =
+            watchConfig?.let { config ->
+                watchStore.load(config).firstOrNull { it.path == path }
+            }
         resumePositionMs = savedProgress?.positionMs ?: 0L
-        thumbnailCaptured = savedProgress?.thumbnailPath?.let { File(it).exists() } == true
+        lastThumbnailAtMs = 0L
         currentBytePosition = 0L
         currentClusterPosition = 0L
         cueCheckpoints = emptyList()
@@ -157,9 +169,10 @@ class PlayerActivity : AppCompatActivity() {
         binding.playerTitle.postDelayed(hideTitleRunnable, 4000)
     }
 
-    private val hideTitleRunnable = Runnable {
-        binding.playerTitle.visibility = android.view.View.GONE
-    }
+    private val hideTitleRunnable =
+        Runnable {
+            binding.playerTitle.visibility = android.view.View.GONE
+        }
 
     private fun initializePlayer() {
         val config = watchConfig ?: SessionStore(this).load()
@@ -181,9 +194,10 @@ class PlayerActivity : AppCompatActivity() {
                 android.util.Log.e("PlayerActivity", "No se pudo preparar la reproducción", e)
             }
             runOnUiThread {
-                if (isFinishing || isDestroyed || player != null) return@runOnUiThread
+                if (!isActivityStarted || isFinishing || isDestroyed || player != null) return@runOnUiThread
                 if (!connectionReady) {
                     binding.playerProgress.visibility = android.view.View.GONE
+                    binding.playerError.setText(R.string.player_connection_error)
                     binding.playerError.visibility = android.view.View.VISIBLE
                     return@runOnUiThread
                 }
@@ -205,155 +219,170 @@ class PlayerActivity : AppCompatActivity() {
         cueDurationUs = index.durationUs
     }
 
-    /** Reads the Matroska Cues over a dedicated connection, or null if unavailable. */
+    /** Reads the Matroska Cues reusing the main connection and caches the result. */
     private fun loadCueIndex(targetPath: String): MatroskaIndex? {
         if (mimeTypeFor(targetPath) != MimeTypes.VIDEO_MATROSKA) return null
-        val config = watchConfig ?: return null
-        val indexConnection = SmbConnection()
-        return try {
-            indexConnection.connect(config)
-            MatroskaCueIndex.load(indexConnection, targetPath)
-        } catch (_: Exception) {
-            null
-        } finally {
-            indexConnection.close()
-        }
+        cueIndexCache[targetPath]?.let { return it }
+        val index =
+            try {
+                MatroskaCueIndex.load(SmbConnection.getInstance(), targetPath)
+            } catch (_: Exception) {
+                null
+            }
+        if (index != null) cueIndexCache[targetPath] = index
+        return index
     }
 
     private fun buildPlayer() {
-        val mediaSources = playlistPaths.mapIndexed { index, itemPath ->
-            val itemUri = Uri.parse("smb://local/${itemPath.replace('\\', '/')}")
-            val itemMimeType = mimeTypeFor(itemPath)
-            val itemMediaItem = MediaItem.Builder()
-                .setUri(itemUri)
-                .setMediaId(itemPath)
-                .apply { if (itemMimeType != null) setMimeType(itemMimeType) }
-                .build()
-            val dataSourceFactory = SmbDataSourceFactory(
-                SmbConnection.getInstance(),
-                itemPath,
-                itemUri,
-                { position -> if (playlistIndex == index) currentBytePosition = position },
-                { position -> if (playlistIndex == index) currentClusterPosition = position }
-            )
-            val itemCheckpoints = if (index == playlistIndex) {
-                mergeCheckpoints(savedProgress?.checkpoints.orEmpty(), cueCheckpoints)
-            } else {
-                emptyList()
-            }
-            val itemDurationUs = if (index == playlistIndex) {
-                when {
-                    cueDurationUs > 0L -> cueDurationUs
-                    (savedProgress?.durationMs ?: 0L) > 0L -> (savedProgress?.durationMs ?: 0L) * 1_000L
-                    else -> 0L
-                }
-            } else 0L
-            val baseExtractorsFactory = DefaultExtractorsFactory()
+        // Una única factoría de extractores (es stateless) en lugar de una por elemento.
+        val baseExtractorsFactory =
+            DefaultExtractorsFactory()
                 .setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
-            val extractorsFactory = ExtractorsFactory {
-                baseExtractorsFactory.createExtractors(itemUri, emptyMap()).map { extractor ->
-                    if (itemMimeType == MimeTypes.VIDEO_MATROSKA &&
-                        extractor.javaClass.name.contains("MatroskaExtractor")
-                    ) {
-                        // Episodes that are not open yet have no index in memory; read it
-                        // lazily when the source is prepared so seeking keeps working there.
-                        val indexLoader = if (itemCheckpoints.isEmpty()) {
-                            { loadCueIndex(itemPath) }
-                        } else {
-                            null
-                        }
-                        SeekableMatroskaExtractor(
-                            extractor,
-                            itemCheckpoints,
-                            itemDurationUs,
-                            indexLoader
-                        )
+
+        val mediaSources =
+            playlistPaths.mapIndexed { index, itemPath ->
+                val itemUri = Uri.parse("smb://local/${itemPath.replace('\\', '/')}")
+                val itemMimeType = mimeTypeFor(itemPath)
+                val itemMediaItem =
+                    MediaItem.Builder()
+                        .setUri(itemUri)
+                        .setMediaId(itemPath)
+                        .apply { if (itemMimeType != null) setMimeType(itemMimeType) }
+                        .build()
+                val itemCheckpoints =
+                    if (index == playlistIndex) {
+                        mergeCheckpoints(savedProgress?.checkpoints.orEmpty(), cueCheckpoints)
                     } else {
-                        extractor
+                        emptyList()
                     }
-                }.toTypedArray()
+                // Escanear la firma de clúster cuesta 4 comparaciones por byte del vídeo;
+                // solo sirve cuando no hay índice de cues con el que reanudar.
+                val onClusterPosition =
+                    if (itemCheckpoints.isEmpty()) {
+                        { position: Long -> if (playlistIndex == index) currentClusterPosition = position }
+                    } else {
+                        null
+                    }
+                val dataSourceFactory =
+                    SmbDataSourceFactory(
+                        SmbConnection.getInstance(),
+                        itemPath,
+                        itemUri,
+                        { position -> if (playlistIndex == index) currentBytePosition = position },
+                        onClusterPosition,
+                    )
+                val itemDurationUs =
+                    if (index == playlistIndex) {
+                        when {
+                            cueDurationUs > 0L -> cueDurationUs
+                            (savedProgress?.durationMs ?: 0L) > 0L -> (savedProgress?.durationMs ?: 0L) * 1_000L
+                            else -> 0L
+                        }
+                    } else {
+                        0L
+                    }
+                val extractorsFactory =
+                    ExtractorsFactory {
+                        baseExtractorsFactory.createExtractors(itemUri, emptyMap()).map { extractor ->
+                            if (itemMimeType == MimeTypes.VIDEO_MATROSKA && extractor is MatroskaExtractor) {
+                                // Los episodios que aún no están abiertos no tienen índice en
+                                // memoria; se lee de forma diferida al preparar la fuente.
+                                val indexLoader =
+                                    if (itemCheckpoints.isEmpty()) {
+                                        { loadCueIndex(itemPath) }
+                                    } else {
+                                        null
+                                    }
+                                SeekableMatroskaExtractor(
+                                    extractor,
+                                    itemCheckpoints,
+                                    itemDurationUs,
+                                    indexLoader,
+                                )
+                            } else {
+                                extractor
+                            }
+                        }.toTypedArray()
+                    }
+                ProgressiveMediaSource.Factory(dataSourceFactory, extractorsFactory)
+                    .createMediaSource(itemMediaItem)
             }
-            ProgressiveMediaSource.Factory(dataSourceFactory, extractorsFactory)
-                .createMediaSource(itemMediaItem)
-        }
 
-        val renderersFactory = DefaultRenderersFactory(this)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30_000, 60_000, 3_000, 8_000)
-            .build()
-        val newPlayer = ExoPlayer.Builder(this)
-            .setRenderersFactory(renderersFactory)
-            .setLoadControl(loadControl)
-            .build().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                        .build(),
-                    true
-                )
-                applyTrackPreferences(this)
-                setMediaSources(mediaSources, playlistIndex, 0L)
-                prepare()
-                val initialCheckpoints = mergeCheckpoints(savedProgress?.checkpoints.orEmpty(), cueCheckpoints)
-                val resumeTarget = resolveResumePosition(resumePositionMs, initialCheckpoints)
-                if (resumeTarget > 0L) seekTo(playlistIndex, resumeTarget)
-                addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        binding.playerProgress.visibility =
-                            if (playbackState == Player.STATE_BUFFERING) android.view.View.VISIBLE else android.view.View.GONE
-                        if (playbackState == Player.STATE_ENDED) {
-                            saveCompletedProgress()
-                            lastPlayerFinishedAt = System.currentTimeMillis()
-                        }
-                    }
-
-                    override fun onPositionDiscontinuity(
-                        oldPosition: Player.PositionInfo,
-                        newPosition: Player.PositionInfo,
-                        reason: Int
-                    ) {
-                        if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex) return
-                        val oldPath = oldPosition.mediaItem?.mediaId ?: return
-                        if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
-                            saveProgressForPath(oldPath, oldPosition.positionMs, oldPosition.contentPositionMs, completed = true)
-                        } else {
-                            saveProgressForPath(oldPath, oldPosition.positionMs, oldPosition.contentPositionMs, completed = false)
-                        }
-                    }
-
-                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                        val newIndex = mediaItem?.mediaId?.let { id -> playlistPaths.indexOf(id) } ?: -1
-                        if (newIndex < 0 || newIndex == playlistIndex) return
-                        playlistIndex = newIndex
-                        loadCurrentItemState()
-                    }
-
-                    override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                        for (group in tracks.groups) {
-                            if (group.type == C.TRACK_TYPE_TEXT) {
-                                for (i in 0 until group.length) {
-                                    val f = group.getTrackFormat(i)
-                                    android.util.Log.d("PlayerActivity", "TEXT track[$i] mime=${f.sampleMimeType} lang=${f.language} label=${f.label} codecs=${f.codecs} selected=${group.isTrackSelected(i)} supported=${group.isTrackSupported(i)}")
+        val renderersFactory =
+            DefaultRenderersFactory(this)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val loadControl =
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(30_000, 60_000, 3_000, 8_000)
+                .build()
+        val newPlayer =
+            ExoPlayer.Builder(this)
+                .setRenderersFactory(renderersFactory)
+                .setLoadControl(loadControl)
+                .build().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                            .build(),
+                        true,
+                    )
+                    applyTrackPreferences(this)
+                    setMediaSources(mediaSources, playlistIndex, 0L)
+                    prepare()
+                    val initialCheckpoints = mergeCheckpoints(savedProgress?.checkpoints.orEmpty(), cueCheckpoints)
+                    val resumeTarget = resolveResumePosition(resumePositionMs, initialCheckpoints)
+                    if (resumeTarget > 0L) seekTo(playlistIndex, resumeTarget)
+                    addListener(
+                        object : Player.Listener {
+                            override fun onPlaybackStateChanged(playbackState: Int) {
+                                binding.playerProgress.visibility =
+                                    if (playbackState == Player.STATE_BUFFERING) android.view.View.VISIBLE else android.view.View.GONE
+                                if (playbackState == Player.STATE_ENDED) {
+                                    saveCompletedProgress()
+                                    lastPlayerFinishedAt = System.currentTimeMillis()
                                 }
                             }
-                        }
-                    }
 
-                    override fun onCues(cues: androidx.media3.common.text.CueGroup) {
-                        if (cues.cues.isNotEmpty()) {
-                            android.util.Log.d("PlayerActivity", "CUES count=${cues.cues.size} first=${cues.cues[0].text}")
-                        }
-                    }
+                            override fun onPositionDiscontinuity(
+                                oldPosition: Player.PositionInfo,
+                                newPosition: Player.PositionInfo,
+                                reason: Int,
+                            ) {
+                                if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex) return
+                                val oldPath = oldPosition.mediaItem?.mediaId ?: return
+                                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                                    saveProgressForPath(oldPath, oldPosition.positionMs, oldPosition.contentPositionMs, completed = true)
+                                } else {
+                                    saveProgressForPath(oldPath, oldPosition.positionMs, oldPosition.contentPositionMs, completed = false)
+                                }
+                            }
 
-                    override fun onPlayerError(error: PlaybackException) {
-                        android.util.Log.e("PlayerActivity", "Player error", error)
-                        binding.playerProgress.visibility = android.view.View.GONE
-                        binding.playerError.visibility = android.view.View.VISIBLE
-                    }
-                })
-            }
+                            override fun onMediaItemTransition(
+                                mediaItem: MediaItem?,
+                                reason: Int,
+                            ) {
+                                val newIndex = mediaItem?.mediaId?.let { id -> playlistPaths.indexOf(id) } ?: -1
+                                if (newIndex < 0 || newIndex == playlistIndex) return
+                                playlistIndex = newIndex
+                                loadCurrentItemState()
+                            }
+
+                            override fun onPlayerError(error: PlaybackException) {
+                                android.util.Log.e("PlayerActivity", "Player error", error)
+                                binding.playerProgress.visibility = android.view.View.GONE
+                                val missing = error.isSmbPathMissing()
+                                if (missing) {
+                                    watchConfig?.let { watchStore.remove(it, path) }
+                                }
+                                binding.playerError.setText(
+                                    if (missing) R.string.player_file_missing else R.string.playback_error,
+                                )
+                                binding.playerError.visibility = android.view.View.VISIBLE
+                            }
+                        },
+                    )
+                }
 
         player = newPlayer
         binding.playerView.player = newPlayer
@@ -366,7 +395,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun mergeCheckpoints(
         saved: List<WatchCheckpoint>,
-        cue: List<WatchCheckpoint>
+        cue: List<WatchCheckpoint>,
     ): List<WatchCheckpoint> {
         if (cue.isNotEmpty()) return cue
         return saved.sortedBy { it.timeUs }.distinctBy { it.bytePosition }
@@ -374,7 +403,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun resolveResumePosition(
         resumeMs: Long,
-        checkpoints: List<WatchCheckpoint>
+        checkpoints: List<WatchCheckpoint>,
     ): Long {
         if (resumeMs <= 0L) return 0L
         if (checkpoints.isEmpty()) return resumeMs
@@ -397,11 +426,12 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun captureTrackPreferences(): Triple<String?, String?, Boolean> {
-        val currentPlayer = player ?: return Triple(
-            savedProgress?.audioLanguage,
-            savedProgress?.subtitleLanguage,
-            savedProgress?.subtitlesEnabled ?: true
-        )
+        val currentPlayer =
+            player ?: return Triple(
+                savedProgress?.audioLanguage,
+                savedProgress?.subtitleLanguage,
+                savedProgress?.subtitlesEnabled ?: true,
+            )
         var audioLanguage = savedProgress?.audioLanguage
         var subtitleLanguage = savedProgress?.subtitleLanguage
         var subtitlesEnabled = !currentPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
@@ -442,9 +472,10 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun saveCompletedProgress() {
         val config = watchConfig ?: return
-        val duration = savedProgress?.durationMs?.takeIf { it > 0L }
-            ?: player?.duration?.takeIf { it > 0L } ?: return
-        watchStore.update(
+        val duration =
+            savedProgress?.durationMs?.takeIf { it > 0L }
+                ?: player?.duration?.takeIf { it > 0L } ?: return
+        watchStore.updateAsync(
             config,
             WatchProgress(
                 path = path,
@@ -456,32 +487,40 @@ class PlayerActivity : AppCompatActivity() {
                 thumbnailPath = savedProgress?.thumbnailPath,
                 audioLanguage = savedProgress?.audioLanguage,
                 subtitleLanguage = savedProgress?.subtitleLanguage,
-                subtitlesEnabled = savedProgress?.subtitlesEnabled ?: true
-            )
+                subtitlesEnabled = savedProgress?.subtitlesEnabled ?: true,
+            ),
         )
     }
 
-    private fun saveProgressForPath(oldPath: String, positionMs: Long, contentPositionMs: Long, completed: Boolean) {
+    @Suppress("CyclomaticComplexMethod")
+    private fun saveProgressForPath(
+        oldPath: String,
+        positionMs: Long,
+        contentPositionMs: Long,
+        completed: Boolean,
+    ) {
         val config = watchConfig ?: return
         val existing = watchStore.load(config).firstOrNull { it.path == oldPath }
         val isCurrent = oldPath == path
         val playerMatchesOld = player?.currentMediaItem?.mediaId == oldPath
         val fallbackDuration = positionMs.coerceAtLeast(contentPositionMs).coerceAtLeast(0L)
-        val duration = when {
-            playerMatchesOld && (player?.duration ?: 0L) > 0L -> player!!.duration
-            isCurrent && (savedProgress?.durationMs ?: 0L) > 0L -> savedProgress!!.durationMs
-            (existing?.durationMs ?: 0L) > 0L -> existing!!.durationMs
-            completed && fallbackDuration > 0L -> fallbackDuration
-            else -> 0L
-        }
+        val duration =
+            when {
+                playerMatchesOld && (player?.duration ?: 0L) > 0L -> player!!.duration
+                isCurrent && (savedProgress?.durationMs ?: 0L) > 0L -> savedProgress!!.durationMs
+                (existing?.durationMs ?: 0L) > 0L -> existing!!.durationMs
+                completed && fallbackDuration > 0L -> fallbackDuration
+                else -> 0L
+            }
         if (duration <= 0L) return
         val pos = if (completed) duration else positionMs.coerceAtLeast(contentPositionMs).coerceAtLeast(0L)
-        val title = when {
-            isCurrent -> videoTitle
-            existing != null -> existing.title
-            else -> oldPath.substringAfterLast('/')
-        }
-        watchStore.update(
+        val title =
+            when {
+                isCurrent -> videoTitle
+                existing != null -> existing.title
+                else -> oldPath.substringAfterLast('/')
+            }
+        watchStore.updateAsync(
             config,
             WatchProgress(
                 path = oldPath,
@@ -493,12 +532,15 @@ class PlayerActivity : AppCompatActivity() {
                 thumbnailPath = if (isCurrent) savedProgress?.thumbnailPath else existing?.thumbnailPath,
                 audioLanguage = if (isCurrent) savedProgress?.audioLanguage else existing?.audioLanguage,
                 subtitleLanguage = if (isCurrent) savedProgress?.subtitleLanguage else existing?.subtitleLanguage,
-                subtitlesEnabled = if (isCurrent) (savedProgress?.subtitlesEnabled ?: true) else (existing?.subtitlesEnabled ?: true)
-            )
+                subtitlesEnabled = if (isCurrent) (savedProgress?.subtitlesEnabled ?: true) else (existing?.subtitlesEnabled ?: true),
+            ),
         )
     }
 
-    private fun saveProgress() {
+    private fun saveProgress(
+        forceThumbnail: Boolean = false,
+        synchronous: Boolean = false,
+    ) {
         val currentPlayer = player ?: return
         val config = watchConfig ?: return
         if (currentPlayer.currentMediaItem?.mediaId != path) return
@@ -507,26 +549,24 @@ class PlayerActivity : AppCompatActivity() {
         if (duration <= 0L || position <= 0L) return
 
         val previous = savedProgress
-        val checkpoints = if (cueCheckpoints.isNotEmpty()) {
-            cueCheckpoints.toMutableList()
-        } else {
-            previous?.checkpoints.orEmpty().toMutableList()
-        }
-        if (cueCheckpoints.isEmpty()) {
-            val lastCheckpoint = checkpoints.lastOrNull()
-            val seekBytePosition = if (currentClusterPosition > 0L) currentClusterPosition else currentBytePosition
-            if (seekBytePosition > 0L &&
-                (lastCheckpoint == null || position - (lastCheckpoint.timeUs / 1_000L) >= CHECKPOINT_INTERVAL_MS)
-            ) {
-                checkpoints.add(WatchCheckpoint(position * 1_000L, seekBytePosition))
+        val checkpoints: List<WatchCheckpoint> =
+            if (cueCheckpoints.isNotEmpty()) {
+                cueCheckpoints
+            } else {
+                val accumulated = previous?.checkpoints.orEmpty().toMutableList()
+                val lastCheckpoint = accumulated.lastOrNull()
+                val seekBytePosition = if (currentClusterPosition > 0L) currentClusterPosition else currentBytePosition
+                if (seekBytePosition > 0L &&
+                    (lastCheckpoint == null || position - (lastCheckpoint.timeUs / 1_000L) >= CHECKPOINT_INTERVAL_MS)
+                ) {
+                    accumulated.add(WatchCheckpoint(position * 1_000L, seekBytePosition))
+                }
+                accumulated
             }
-        }
 
         val (audioLanguage, subtitleLanguage, subtitlesEnabled) = captureTrackPreferences()
-        val thumbnailPath = captureThumbnail() ?: previous?.thumbnailPath
-        if (thumbnailPath != null) thumbnailCaptured = true
-        watchStore.update(
-            config,
+        val thumbnailPath = captureThumbnail(forceThumbnail) ?: previous?.thumbnailPath
+        val progress =
             WatchProgress(
                 path = path,
                 title = videoTitle,
@@ -537,25 +577,32 @@ class PlayerActivity : AppCompatActivity() {
                 thumbnailPath = thumbnailPath,
                 audioLanguage = audioLanguage,
                 subtitleLanguage = subtitleLanguage,
-                subtitlesEnabled = subtitlesEnabled
+                subtitlesEnabled = subtitlesEnabled,
             )
-        )
-        savedProgress = watchStore.load(config).firstOrNull { it.path == path }
+        // El guardado periódico se hace en un hilo de escritura dedicado; al salir
+        // de forma explícita se escribe en el acto para no perder la posición.
+        if (synchronous) {
+            watchStore.update(config, progress)
+        } else {
+            watchStore.updateAsync(config, progress)
+        }
+        savedProgress = progress
         resumePositionMs = position
     }
 
-    private fun captureThumbnail(): String? {
+    private fun captureThumbnail(force: Boolean): String? {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastThumbnailAtMs < THUMBNAIL_INTERVAL_MS) return null
         val textureView = binding.playerView.videoSurfaceView as? TextureView ?: return null
         if (!textureView.isAvailable) return null
-        val source = runCatching { textureView.bitmap }.getOrNull() ?: return null
-        val bitmap = runCatching {
-            val scaled = Bitmap.createScaledBitmap(source, 320, 180, true)
-            if (scaled !== source) source.recycle()
-            scaled
-        }.getOrElse {
-            source.recycle()
-            return null
-        }
+
+        // getBitmap(w, h) renderiza directamente al tamaño final: evita copiar
+        // un bitmap a resolución de pantalla cada pocos segundos.
+        val bitmap =
+            runCatching {
+                textureView.getBitmap(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT)
+            }.getOrNull() ?: return null
+        lastThumbnailAtMs = now
 
         val file = File(filesDir, "watch_thumb_${Math.abs(path.hashCode())}.jpg")
         return try {
@@ -590,6 +637,9 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_PLAYLIST_TITLES = "extra_playlist_titles"
         const val EXTRA_PLAYLIST_INDEX = "extra_playlist_index"
         const val CHECKPOINT_INTERVAL_MS = 5_000L
+        private const val THUMBNAIL_WIDTH = 320
+        private const val THUMBNAIL_HEIGHT = 180
+        private const val THUMBNAIL_INTERVAL_MS = 60_000L
         var lastPlayerFinishedAt = 0L
     }
 }

@@ -22,10 +22,12 @@ class SmbPathsTest {
     }
 
     @Test
-    fun videoExtensionsAreCaseInsensitive() {
-        assertTrue(SmbPaths.isVideo("Pelicula.MKV"))
-        assertTrue(SmbPaths.isVideo("video.mp4"))
-        assertFalse(SmbPaths.isVideo("foto.jpg"))
-        assertFalse(SmbPaths.isVideo("archivo.sin-extension"))
+    fun onlyPlayableVideoExtensionsAreAccepted() {
+        assertTrue(SmbPaths.isPlayableVideo("Pelicula.MKV"))
+        assertTrue(SmbPaths.isPlayableVideo("video.mp4"))
+        assertTrue(SmbPaths.isPlayableVideo("clip.M4V"))
+        assertFalse(SmbPaths.isPlayableVideo("video.webm"))
+        assertFalse(SmbPaths.isPlayableVideo("foto.jpg"))
+        assertFalse(SmbPaths.isPlayableVideo("archivo.sin-extension"))
     }
 }

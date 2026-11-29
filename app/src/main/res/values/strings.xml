@@ -29,4 +29,6 @@
     <string name="remove_continue_confirm">Quitar</string>
     <string name="continue_removed">Elemento eliminado de Continuar viendo</string>
     <string name="playback_error">No se pudo reproducir el archivo. Puede que el códec no sea compatible con este dispositivo.</string>
+    <string name="player_connection_error">No se pudo conectar al servidor SMB. Comprueba la IP, las credenciales y que el NAS esté encendido.</string>
+    <string name="player_file_missing">El archivo ya no existe en esa ruta. Se ha quitado de «Continuar viendo».</string>
 </resources>

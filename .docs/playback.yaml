@@ -1,0 +1,55 @@
+# Pipeline de reproducción.
+engine:
+  library: androidx.media3:media3-exoplayer:1.5.1
+  renderers:
+    mode: EXTENSION_RENDERER_MODE_ON
+    audio_fallback: AAR local lib-decoder-ffmpeg-release.aar (AC3/E-AC3)
+    video: Decodificadores hardware del dispositivo
+  surface: TextureView
+  load_control:
+    min_buffer_ms: 30000
+    max_buffer_ms: 60000
+    playback_buffer_ms: 3000
+    rebuffer_ms: 8000
+
+playlist:
+  source: Vídeos de la carpeta actual
+  extras:
+    - extra_playlist_paths
+    - extra_playlist_titles
+    - extra_playlist_index
+  next_previous_buttons: Visibles si hay más de un vídeo
+
+resume:
+  position: WatchProgress.positionMs
+  snap: Último checkpoint con timeUs <= posición
+  checkpoints:
+    cue_index: Cues del Matroska
+    fallback: Escaneo de clúster cada 5 s
+  save_interval_ms: 5000
+  save_on: [onStop, botón Atrás, fin de reproducción]
+
+progress:
+  writer: WatchStore.updateAsync
+  completion_fraction: 0.9
+  removal: Al alcanzar el 90% se elimina de Continuar viendo
+
+thumbnail:
+  capture: TextureView.getBitmap(320, 180)
+  interval_ms: 60000
+  forced_on_exit: true
+  storage: filesDir
+
+tracks:
+  persisted: [audioLanguage, subtitleLanguage, subtitlesEnabled]
+  subtitle_style:
+    edge: outline
+    foreground: white
+    background: transparent
+
+errors:
+  ui: playerError visible si falla la preparación o la reproducción
+  connection: player_connection_error cuando no se puede abrir la conexión SMB
+  playback: playback_error cuando el códec o el archivo fallan
+  missing_file: player_file_missing; se elimina la entrada de Continuar viendo
+  log_tag: PlayerActivity

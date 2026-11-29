@@ -1,0 +1,43 @@
+# Configuración de detekt para SMB-VIDEO-PLAYER.
+# Se parte de las reglas por defecto (buildUponDefaultConfig = true) y se
+# relajan únicamente los umbrales que chocan con el tamaño real de las clases
+# de UI/reproductor. El resto de reglas se mantiene activo.
+
+complexity:
+  ComplexCondition:
+    threshold: 5
+  CyclomaticComplexMethod:
+    threshold: 20
+  LongMethod:
+    threshold: 120
+  LongParameterList:
+    functionThreshold: 8
+    constructorThreshold: 8
+  NestedBlockDepth:
+    threshold: 6
+  TooManyFunctions:
+    thresholdInFiles: 30
+    thresholdInClasses: 30
+    thresholdInInterfaces: 30
+    thresholdInObjects: 30
+    thresholdInEnums: 30
+
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    maxLineLength: 160
+  ReturnCount:
+    max: 6
+  ThrowsCount:
+    max: 4
+  UnusedParameter:
+    active: false
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false
+  SwallowedException:
+    active: false
+  InstanceOfCheckForException:
+    active: false

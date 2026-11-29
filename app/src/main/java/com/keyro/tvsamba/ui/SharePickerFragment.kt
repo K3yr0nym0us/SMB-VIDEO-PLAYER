@@ -24,12 +24,19 @@ class SharePickerFragment : Fragment() {
     private lateinit var sessionStore: SessionStore
     private lateinit var adapter: EntryAdapter
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
         _binding = FragmentSharePickerBinding.inflate(inflater, container, false)
         return binding.root
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
         super.onViewCreated(view, savedInstanceState)
         sessionStore = SessionStore(requireContext())
 
@@ -55,11 +62,12 @@ class SharePickerFragment : Fragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val shares = withContext(Dispatchers.IO) {
-                    val connection = SmbConnection.getInstance()
-                    if (!connection.isConnectedTo(config)) connection.connect(config)
-                    connection.listShares()
-                }
+                val shares =
+                    withContext(Dispatchers.IO) {
+                        val connection = SmbConnection.getInstance()
+                        if (!connection.isConnectedTo(config)) connection.connect(config)
+                        connection.listShares()
+                    }
 
                 if (shares.size == 1) {
                     selectShare(shares.first())
@@ -67,7 +75,7 @@ class SharePickerFragment : Fragment() {
                 }
 
                 adapter.submitList(
-                    shares.map { SmbEntry(name = it, isDirectory = true, size = 0L, isVideo = false) }
+                    shares.map { SmbEntry(name = it, isDirectory = true, isVideo = false) },
                 )
                 binding.progress.visibility = View.GONE
                 if (shares.isEmpty()) {
@@ -86,9 +94,10 @@ class SharePickerFragment : Fragment() {
         binding.progress.visibility = View.VISIBLE
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val selected = withContext(Dispatchers.IO) {
-                    SmbConnection.getInstance().selectShare(shareName)
-                }
+                val selected =
+                    withContext(Dispatchers.IO) {
+                        SmbConnection.getInstance().selectShare(shareName)
+                    }
                 sessionStore.save(selected)
                 (activity as? MainActivity)?.showBrowser()
             } catch (error: Throwable) {

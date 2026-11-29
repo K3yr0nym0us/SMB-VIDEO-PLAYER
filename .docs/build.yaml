@@ -1,0 +1,64 @@
+# Configuración de compilación.
+sdk:
+  compile: 35
+  min: 24
+  target: 35
+jvm: 17
+agp: 8.7.3
+kotlin: 2.0.21
+gradle: 8.9
+
+variants:
+  debug:
+    minify: false
+  release:
+    minify: true
+    shrink_resources: true
+    proguard: app/proguard-rules.pro
+
+abi:
+  included: [armeabi-v7a]
+  reason: Chromecast HD (32 bits)
+  to_support_64_bits: Añadir arm64-v8a a defaultConfig.ndk.abiFilters
+
+locales:
+  included: [es]
+  mechanism: defaultConfig.resourceConfigurations
+
+packaging:
+  excludes:
+    - META-INF/INDEX.LIST
+    - META-INF/DEPENDENCIES
+    - META-INF/LICENSE*
+    - META-INF/NOTICE*
+    - META-INF/*.kotlin_module
+    - org/bouncycastle/**
+  keep_debug_symbols: ['**/libffmpegJNI.so']
+
+dependencies:
+  media3: 1.5.1
+  smbj: 0.15.0
+  dcerpc: 0.12.13
+  ffmpeg_aar: app/libs/lib-decoder-ffmpeg-release.aar
+  bouncycastle: Transitiva (smbj/dcerpc); recursos excluidos del APK
+  tests: junit:4.13.2
+
+size:
+  measured_at: 2026-11-28
+  release_apk_bytes: 2444873
+  breakdown_bytes:
+    dex: 2332612
+    native_lib: 715228
+    resources_arsc: 143788
+    res: 472867
+  previous_release_apk_bytes: 5557445
+
+commands:
+  debug: '.\gradlew.bat :app:assembleDebug'
+  release: '.\gradlew.bat :app:assembleRelease'
+  install_debug: adb install -r app/build/outputs/apk/debug/app-debug.apk
+  install_release: adb install -r app/build/outputs/apk/release/app-release-unsigned.apk
+
+outputs:
+  debug: app/build/outputs/apk/debug/app-debug.apk
+  release: app/build/outputs/apk/release/app-release-unsigned.apk

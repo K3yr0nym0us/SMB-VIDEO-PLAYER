@@ -1,7 +1,5 @@
 package com.keyro.tvsamba.smb
 
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.msfscc.FileAttributes
@@ -31,8 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger
 data class SmbEntry(
     val name: String,
     val isDirectory: Boolean,
-    val size: Long,
-    val isVideo: Boolean
+    val isVideo: Boolean,
 )
 
 class SmbConnection {
@@ -47,10 +44,12 @@ class SmbConnection {
     var currentConfig: ConnectionConfig? = null
         private set
 
-    private val keepAliveExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
-        Thread(runnable, "SmbKeepAlive").apply { isDaemon = true }
-    }
+    private val keepAliveExecutor =
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "SmbKeepAlive").apply { isDaemon = true }
+        }
     private val keepAliveRefs = AtomicInteger(0)
+
     @Volatile
     private var keepAliveFuture: ScheduledFuture<*>? = null
 
@@ -71,12 +70,13 @@ class SmbConnection {
     @Synchronized
     private fun startKeepAlive() {
         if (keepAliveFuture != null) return
-        keepAliveFuture = keepAliveExecutor.scheduleWithFixedDelay(
-            { pingKeepAlive() },
-            KEEP_ALIVE_INTERVAL_SECONDS,
-            KEEP_ALIVE_INTERVAL_SECONDS,
-            TimeUnit.SECONDS
-        )
+        keepAliveFuture =
+            keepAliveExecutor.scheduleWithFixedDelay(
+                { pingKeepAlive() },
+                KEEP_ALIVE_INTERVAL_SECONDS,
+                KEEP_ALIVE_INTERVAL_SECONDS,
+                TimeUnit.SECONDS,
+            )
         Log.d(TAG, "SMB keep-alive started")
     }
 
@@ -102,28 +102,31 @@ class SmbConnection {
     fun connect(config: ConnectionConfig) {
         val previousConfig = currentConfig
         close()
-        val newClient = SMBClient(
-            SmbConfig.builder()
-                .withTimeout(15, TimeUnit.SECONDS)
-                .withSoTimeout(20, TimeUnit.SECONDS)
-                .withReadBufferSize(1024 * 1024)
-                .withDirectoryLeasingEnabled(false)
-                .build()
-        )
+        val newClient =
+            SMBClient(
+                SmbConfig.builder()
+                    .withTimeout(15, TimeUnit.SECONDS)
+                    .withSoTimeout(20, TimeUnit.SECONDS)
+                    .withReadBufferSize(1024 * 1024)
+                    .withDirectoryLeasingEnabled(false)
+                    .build(),
+            )
 
         try {
             val newConnection = newClient.connect(config.host.trim(), config.port)
-            val auth = AuthenticationContext(
-                config.username.trim(),
-                config.password.toCharArray(),
-                ""
-            )
+            val auth =
+                AuthenticationContext(
+                    config.username.trim(),
+                    config.password.toCharArray(),
+                    "",
+                )
             val newSession = newConnection.authenticate(auth)
-            val newShare = if (config.share.isBlank()) {
-                null
-            } else {
-                newSession.connectShare(config.share.trim()) as DiskShare
-            }
+            val newShare =
+                if (config.share.isBlank()) {
+                    null
+                } else {
+                    newSession.connectShare(config.share.trim()) as DiskShare
+                }
 
             client = newClient
             connection = newConnection
@@ -153,7 +156,7 @@ class SmbConnection {
             .filter { it.type == 0 && !it.netName.endsWith("$") }
             .map { it.netName }
             .distinct()
-            .sortedBy { it.lowercase() }
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
             .toList()
     }
 
@@ -178,20 +181,20 @@ class SmbConnection {
                 !EnumWithValue.EnumUtils.isSet(it.fileAttributes, FileAttributes.FILE_ATTRIBUTE_HIDDEN)
             }
             .map { info: FileIdBothDirectoryInformation ->
-                val directory = EnumWithValue.EnumUtils.isSet(
-                    info.fileAttributes,
-                    FileAttributes.FILE_ATTRIBUTE_DIRECTORY
-                )
+                val directory =
+                    EnumWithValue.EnumUtils.isSet(
+                        info.fileAttributes,
+                        FileAttributes.FILE_ATTRIBUTE_DIRECTORY,
+                    )
                 SmbEntry(
                     name = info.fileName,
                     isDirectory = directory,
-                    size = info.endOfFile,
-                    isVideo = !directory && SmbPaths.isVideo(info.fileName)
+                    isVideo = !directory && SmbPaths.isPlayableVideo(info.fileName),
                 )
             }
             .sortedWith(
                 compareByDescending<SmbEntry> { it.isDirectory }
-                    .thenBy { it.name.lowercase() }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
             )
             .toList()
     }
@@ -209,18 +212,19 @@ class SmbConnection {
 
     private fun openInternal(path: String): FileHandle {
         val activeShare = share ?: throw IOException("No hay una conexión SMB activa")
-        val file = activeShare.openFile(
-            SmbPaths.normalize(path),
-            EnumSet.of(AccessMask.FILE_READ_DATA),
-            EnumSet.noneOf(FileAttributes::class.java),
-            EnumSet.of(
-                SMB2ShareAccess.FILE_SHARE_READ,
-                SMB2ShareAccess.FILE_SHARE_WRITE,
-                SMB2ShareAccess.FILE_SHARE_DELETE
-            ),
-            SMB2CreateDisposition.FILE_OPEN,
-            EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)
-        )
+        val file =
+            activeShare.openFile(
+                SmbPaths.normalize(path),
+                EnumSet.of(AccessMask.FILE_READ_DATA),
+                EnumSet.noneOf(FileAttributes::class.java),
+                EnumSet.of(
+                    SMB2ShareAccess.FILE_SHARE_READ,
+                    SMB2ShareAccess.FILE_SHARE_WRITE,
+                    SMB2ShareAccess.FILE_SHARE_DELETE,
+                ),
+                SMB2CreateDisposition.FILE_OPEN,
+                EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
+            )
         return FileHandle(file)
     }
 
@@ -228,7 +232,13 @@ class SmbConnection {
     fun length(handle: FileHandle): Long = handle.file.length
 
     @Synchronized
-    fun read(handle: FileHandle, buffer: ByteArray, bufferOffset: Int, length: Int, fileOffset: Long): Int {
+    fun read(
+        handle: FileHandle,
+        buffer: ByteArray,
+        bufferOffset: Int,
+        length: Int,
+        fileOffset: Long,
+    ): Int {
         return handle.file.read(buffer, fileOffset, bufferOffset, length)
     }
 

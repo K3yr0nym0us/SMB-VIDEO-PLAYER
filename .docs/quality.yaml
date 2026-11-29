@@ -1,0 +1,45 @@
+# Herramientas de calidad y tests.
+tools:
+  ktlint:
+    plugin: org.jlleitschuh.gradle.ktlint
+    version: 12.1.2
+    config: .editorconfig
+    style: ktlint_official
+  detekt:
+    plugin: io.gitlab.arturbosch.detekt
+    version: 1.23.8
+    config: config/detekt/detekt.yml
+    base: buildUponDefaultConfig
+  android_lint:
+    task: lintDebug
+  junit: 4.13.2
+
+commands:
+  format: '.\gradlew.bat :app:ktlintFormat'
+  format_check: '.\gradlew.bat :app:ktlintCheck'
+  static_analysis: '.\gradlew.bat :app:detekt'
+  unit_tests: '.\gradlew.bat :app:testDebugUnitTest'
+  android_lint: '.\gradlew.bat :app:lintDebug'
+  all: '.\gradlew.bat :app:ktlintCheck :app:detekt :app:testDebugUnitTest :app:lintDebug'
+
+reports:
+  ktlint: app/build/reports/ktlint
+  detekt: app/build/reports/detekt
+  tests: app/build/reports/tests
+  lint: app/build/reports/lint-results-debug.html
+
+tests:
+  unit:
+    - SmbPathsTest
+    - ConnectionConfigTest
+    - WatchProgressTest
+
+ci:
+  file: .github/workflows/quality.yml
+  checks: [ktlintCheck, detekt, testDebugUnitTest, lintDebug]
+
+conventions:
+  - UTF-8, LF y 4 espacios para Kotlin (.editorconfig).
+  - Cada regla de negocio nueva debe llevar un test unitario.
+  - Las excepciones a detekt se justifican con @Suppress y un comentario.
+  - No commitear con ktlintCheck o detekt en rojo.
